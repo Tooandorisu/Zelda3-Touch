@@ -64,6 +64,9 @@ public class GameState {
 
     /** Picture width in ninths of its height: 16, 18, or 0 for the original shape. */
     public static native void setAspect(int ratio9);
+    /** Fills out (7 ints), see ZeldaGetStats in main.c. */
+    public static native void getStats(int[] out);
+    public static native void resetStats();
     /** Joypad bits held on the touch controls (see TouchMath). */
     public static native void setTouchButtons(int mask);
     /** Freeze the game and its sound while the phone menu is open. Settings and

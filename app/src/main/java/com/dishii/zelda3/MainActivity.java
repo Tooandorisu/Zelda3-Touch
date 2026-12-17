@@ -15,6 +15,7 @@ import android.view.InputDevice;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.ViewGroup;
+import android.view.WindowManager;
 import android.widget.RelativeLayout;
 import android.widget.Toast;
 import java.io.File;
@@ -75,6 +76,14 @@ public class MainActivity extends SDLActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        if (Build.VERSION.SDK_INT >= 28) {
+            // Use the screen all the way past the camera, which also puts the
+            // picture in the true middle.
+            WindowManager.LayoutParams lp = getWindow().getAttributes();
+            lp.layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            getWindow().setAttributes(lp);
+        }
         super.onCreate(savedInstanceState);
         CrashLog.install(this);
 
@@ -149,14 +158,21 @@ public class MainActivity extends SDLActivity {
 
     private TouchControlsView touchControls;
     private TouchMenu touchMenu;
+    private SaveBackup saveBackup;
 
     private void setupTouchControls() {
         if (mBrokenLibraries || mLayout == null) {
             return;
         }
         touchControls = new TouchControlsView(this);
-        touchMenu = new TouchMenu(this, touchControls);
+        PerfView perf = new PerfView(this);
+        saveBackup = new SaveBackup(this);
+        touchMenu = new TouchMenu(this, touchControls, perf, saveBackup);
         touchControls.setMenuListener(touchMenu::open);
+        RelativeLayout.LayoutParams corner = new RelativeLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        corner.addRule(RelativeLayout.CENTER_HORIZONTAL);
+        mLayout.addView(perf, corner);
         mLayout.addView(touchControls, new RelativeLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         mLayout.addView(touchMenu.view(), new RelativeLayout.LayoutParams(
@@ -164,6 +180,14 @@ public class MainActivity extends SDLActivity {
         if (secondScreen != null) {
             // dual-screen handhelds have real buttons
             touchControls.setControlsVisible(false);
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (saveBackup != null) {
+            saveBackup.onResult(request, result, data);
         }
     }
 

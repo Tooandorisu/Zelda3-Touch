@@ -61,11 +61,16 @@ public class SetupActivity extends Activity {
         CrashLog.install(this);
 
         try {
-            if (assetsReady()) {
+            boolean badAssets = assetsRejected();
+            if (assetsReady() && !badAssets) {
                 launchGame();
                 return;
             }
             buildUi();
+            if (badAssets) {
+                setStatus("The game files on this phone are damaged or from another "
+                        + "version. Select your ROM to build them again. Your saves are kept.");
+            }
         } catch (Throwable e) {
             // issue #19: an exception here used to be an instant silent close.
             // Show the trace instead so it can end up in a bug report.
@@ -94,6 +99,18 @@ public class SetupActivity extends Activity {
         scroll.setBackgroundColor(Color.parseColor("#101018"));
         scroll.addView(text);
         setContentView(scroll);
+    }
+
+    /** True when the game's last run gave up on the assets file. Without this it
+     *  would close at every launch with no way back to the ROM picker. */
+    private boolean assetsRejected() {
+        File error = new File(getExternalFilesDir(null), "error.txt");
+        String text = ProblemReport.read(error, 2000);
+        if (!text.contains("assets")) {
+            return false;
+        }
+        error.delete();
+        return true;
     }
 
     /** The game can boot once a non-empty assets file exists in the files dir. */

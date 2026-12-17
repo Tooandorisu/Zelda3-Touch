@@ -81,6 +81,14 @@ void NORETURN Die(const char *error) {
   SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, kWindowTitle, error, NULL);
 #endif
   fprintf(stderr, "Error: %s\n", error);
+#ifdef __ANDROID__
+  // Nobody sees stderr on a phone. SetupActivity and the problem report read this.
+  SDL_RWops *f = SDL_RWFromFileInExternal("error.txt", "wb");
+  if (f) {
+    SDL_RWwrite(f, error, 1, strlen(error));
+    SDL_RWclose(f);
+  }
+#endif
   exit(1);
 }
 
@@ -152,7 +160,55 @@ static SDL_HitTestResult HitTestCallback(SDL_Window *win, const SDL_Point *pt, v
   return SDL_HITTEST_NORMAL;
 }
 
+// ---- measurements for the performance display ----
+// Plain counters: the UI thread may read one mid-update, which is harmless.
+static struct {
+  uint64 work_us;
+  uint32 frames, late, worst_us, start_ms, audio_calls, audio_late;
+} g_stats;
+static uint64 g_stats_last_frame;
+static volatile bool g_stats_reset = true;
+
+// out: ms measured, frames, frames shown late, average work per frame in us,
+// longest gap between two frames in us, audio callbacks, callbacks too slow.
+void ZeldaGetStats(int out[7]) {
+  out[0] = g_stats.start_ms ? SDL_GetTicks() - g_stats.start_ms : 0;
+  out[1] = g_stats.frames;
+  out[2] = g_stats.late;
+  out[3] = g_stats.frames ? (int)(g_stats.work_us / g_stats.frames) : 0;
+  out[4] = g_stats.worst_us;
+  out[5] = g_stats.audio_calls;
+  out[6] = g_stats.audio_late;
+}
+
+void ZeldaResetStats(void) { g_stats_reset = true; }
+
+static uint32 MicrosSince(uint64 t) {
+  return (uint32)((SDL_GetPerformanceCounter() - t) * 1000000 / SDL_GetPerformanceFrequency());
+}
+
+static void StatsFrame(uint32 work_us) {
+  uint64 now = SDL_GetPerformanceCounter();
+  if (g_stats_reset) {
+    g_stats_reset = false;
+    memset(&g_stats, 0, sizeof(g_stats));
+    g_stats.start_ms = SDL_GetTicks();
+  } else {
+    uint32 gap = MicrosSince(g_stats_last_frame);
+    g_stats.frames++;
+    g_stats.work_us += work_us;
+    if (gap > 25000)  // missed at least one 60 Hz refresh
+      g_stats.late++;
+    if (gap > g_stats.worst_us)
+      g_stats.worst_us = gap;
+  }
+  g_stats_last_frame = now;
+}
+
+static uint32 g_stats_draw_us;
+
 static void DrawPpuFrameWithPerf() {
+  uint64 draw_start = SDL_GetPerformanceCounter();
   int render_scale = PpuGetCurrentRenderScale(g_zenv.ppu, g_ppu_render_flags);
   uint8 *pixel_buffer = 0;
   int pitch = 0;
@@ -160,6 +216,16 @@ static void DrawPpuFrameWithPerf() {
   g_renderer_funcs.BeginDraw(g_snes_width * render_scale,
                              g_snes_height * render_scale,
                              &pixel_buffer, &pitch);
+  bool have_buffer = pixel_buffer != NULL;
+  if (!have_buffer) {
+    // The texture can be gone for a moment around an app switch. Draw into
+    // spare memory so that the frame runs like any other, just unseen.
+    static uint8 *spare;
+    if (!spare && !(spare = malloc(kPpuXPixels * 4 * 240 * 4 * sizeof(uint32))))
+      Die("Out of memory");
+    pixel_buffer = spare;
+    pitch = kPpuXPixels * 4 * sizeof(uint32);
+  }
   if (g_display_perf || g_config.display_perf_title) {
     static float history[64], average;
     static int history_pos;
@@ -180,7 +246,9 @@ static void DrawPpuFrameWithPerf() {
   extern void SecondScreen_CaptureFrameHook(const uint8 *px, int pitch, int width, int height);
   SecondScreen_CaptureFrameHook(pixel_buffer, pitch,
                                 g_snes_width * render_scale, g_snes_height * render_scale);
-  g_renderer_funcs.EndDraw();
+  g_stats_draw_us = MicrosSince(draw_start);
+  if (have_buffer)
+    g_renderer_funcs.EndDraw();
 }
 
 static SDL_mutex *g_audio_mutex;
@@ -189,6 +257,8 @@ static int g_frames_per_block;
 static uint8 g_audio_channels;
 
 static void SDLCALL AudioCallback(void *userdata, Uint8 *stream, int len) {
+  uint64 start = SDL_GetPerformanceCounter();
+  uint32 budget_us = (uint64)len * 1000000 / (g_config.audio_freq * g_audio_channels * sizeof(int16));
   if (SDL_LockMutex(g_audio_mutex)) Die("Mutex lock failed!");
   while (len != 0) {
     if (g_audiobuffer_end - g_audiobuffer_cur == 0) {
@@ -210,6 +280,9 @@ static void SDLCALL AudioCallback(void *userdata, Uint8 *stream, int len) {
 
   ZeldaDiscardUnusedAudioFrames();
   SDL_UnlockMutex(g_audio_mutex);
+  g_stats.audio_calls++;
+  if (MicrosSince(start) > budget_us)  // took longer than the sound it made
+    g_stats.audio_late++;
 }
 
 // State for sdl renderer
@@ -421,6 +494,39 @@ static const struct RendererFuncs kSdlRendererFuncs  = {
 void OpenGLRenderer_Create(struct RendererFuncs *funcs, bool use_opengl_es);
 
 //#undef main
+// Continuing from the autosave must never lock anyone out of the game. A marker
+// file exists while the first two seconds after loading it run; finding one at
+// launch means the last try died there, so set that autosave aside.
+static const char kAutoloadMarker[] = "saves/autoload.txt";
+
+static void RemoveInExternal(const char *name) {
+#ifdef __ANDROID__
+  char path[256];
+  const char *dir = SDL_AndroidGetExternalStoragePath();
+  if (!dir)
+    return;
+  snprintf(path, sizeof(path), "%s/%s", dir, name);
+  remove(path);
+#else
+  remove(name);
+#endif
+}
+
+static bool AutoloadGuard_Begin(void) {
+  extern void RenameInExternal(const char *from, const char *to);
+  SDL_RWops *f = SDL_RWFromFileInExternal(kAutoloadMarker, "rb");
+  if (f) {
+    SDL_RWclose(f);
+    RenameInExternal("saves/save0.sav", "saves/save0.bad");
+    RemoveInExternal(kAutoloadMarker);
+    return false;
+  }
+  f = SDL_RWFromFileInExternal(kAutoloadMarker, "wb");
+  if (f)
+    SDL_RWclose(f);
+  return true;
+}
+
 int main(int argc, char** argv) {
   argc--, argv++;
   const char *config_file = NULL;
@@ -515,12 +621,13 @@ int main(int argc, char** argv) {
     want.callback = &AudioCallback;
     device = SDL_OpenAudioDevice(NULL, 0, &want, &have, 0);
     if (device == 0) {
-      printf("Failed to open audio device: %s\n", SDL_GetError());
-      return 1;
+      // play on without sound rather than not at all
+      fprintf(stderr, "Failed to open audio device: %s\n", SDL_GetError());
+    } else {
+      g_audio_channels = have.channels;
+      g_frames_per_block = (534 * have.freq) / 32000;
+      g_audiobuffer = malloc(g_frames_per_block * have.channels * sizeof(int16));
     }
-    g_audio_channels = have.channels;
-    g_frames_per_block = (534 * have.freq) / 32000;
-    g_audiobuffer = malloc(g_frames_per_block * have.channels * sizeof(int16));
   }
 
   if (argc >= 1 && !g_run_without_emu)
@@ -544,8 +651,11 @@ int main(int argc, char** argv) {
   uint32 frameCtr = 0;
   bool audiopaused = true;
 
-  if (g_config.autosave)
+  int autoload_frames = 0;
+  if (g_config.autosave && AutoloadGuard_Begin()) {
     HandleCommand(kKeys_Load + 0, true);
+    autoload_frames = 120;
+  }
 
   while(running) {
     while(SDL_PollEvent(&event)) {
@@ -588,6 +698,10 @@ int main(int argc, char** argv) {
         // after the main loop, so take it while we still can.
         if (g_config.autosave)
           HandleCommand(kKeys_Save + 0, true);
+        if (autoload_frames) {
+          autoload_frames = 0;
+          RemoveInExternal(kAutoloadMarker);
+        }
         break;
       case SDL_QUIT:
         running = false;
@@ -604,6 +718,8 @@ int main(int argc, char** argv) {
     }
 
     if (paused) {
+      ZeldaResetStats();
+      lastTick = SDL_GetTicks();  // don't race to catch up afterwards
       SDL_Delay(16);
       continue;
     }
@@ -624,17 +740,22 @@ int main(int argc, char** argv) {
     extern void SecondScreen_RunFrameHook(void);
     SecondScreen_RunFrameHook();
 
+    uint64 run_start = SDL_GetPerformanceCounter();
     SDL_LockMutex(g_audio_mutex);
     bool is_replay = ZeldaRunFrame(inputs);
     SDL_UnlockMutex(g_audio_mutex);
+    uint32 run_us = MicrosSince(run_start);
 
     frameCtr++;
+    if (autoload_frames && --autoload_frames == 0)
+      RemoveInExternal(kAutoloadMarker);
 
     if ((g_turbo ^ (is_replay & g_replay_turbo)) && (frameCtr & (g_turbo ? 0xf : 0x7f)) != 0) {
       continue;
     }
 
     DrawPpuFrameWithPerf();
+    StatsFrame(run_us + g_stats_draw_us);
     SecondScreenSDL_Update();
 
     if (g_config.display_perf_title) {
@@ -667,7 +788,7 @@ int main(int argc, char** argv) {
     HandleCommand(kKeys_Save + 0, true);
 
   // clean sdl
-  if (g_config.enable_audio) {
+  if (device) {
     SDL_PauseAudioDevice(device, 1);
     SDL_CloseAudioDevice(device);
   }

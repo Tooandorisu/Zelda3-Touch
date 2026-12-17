@@ -5,10 +5,15 @@ import android.content.SharedPreferences;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.Rect;
 import android.graphics.RectF;
+import android.os.Build;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
+
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * On-screen joypad drawn over the game: a stick on the left, the four face
@@ -190,7 +195,26 @@ public class TouchControlsView extends View {
         restStick();
         float bw = 70 * density, bh = 24 * density;
         doneBox.set(w / 2f - bw, h / 2f - bh, w / 2f + bw, h / 2f + bh);
+        guardEdges();
         invalidate();
+    }
+
+    /** Keep Android's back swipe from stealing thumbs on the outer controls. */
+    private void guardEdges() {
+        if (Build.VERSION.SDK_INT < 29) return;
+        List<Rect> rects = new ArrayList<>();
+        for (int c : new int[] {STICK, FACE}) {
+            rects.add(new Rect(Math.round(cx[c] - halfW(c)), Math.round(cy[c] - halfH(c)),
+                    Math.round(cx[c] + halfW(c)), Math.round(cy[c] + halfH(c))));
+        }
+        setSystemGestureExclusionRects(rects);
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        // a dialog or the notification shade swallows the finger-up events
+        if (!focused) releaseAll();
     }
 
     private static float clamp(float v, float lo, float hi) {
@@ -391,6 +415,7 @@ public class TouchControlsView extends View {
                 if (c < 0) break;
                 prefs.edit().putFloat(NAMES[c] + "X", cx[c] / getWidth())
                         .putFloat(NAMES[c] + "Y", cy[c] / getHeight()).apply();
+                guardEdges();
                 invalidate();
                 break;
             }

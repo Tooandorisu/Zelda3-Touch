@@ -21,6 +21,7 @@ bool SS_GetIndoorExit(int *out);
 void SS_SaveLoadState(bool save); void SS_SetAutosave(bool on);
 void SS_RequestSaveState(int slot); void SS_RequestLoadState(int slot);
 bool SS_TakeThumbnail(uint32 *out);
+void ZeldaGetStats(int out[7]); void ZeldaResetStats(void);
 void SS_SetAspect(int ratio9); void SS_SetTouchButtons(uint32 mask); void SS_SetTouchPaused(bool paused);
 
 #include <jni.h>
@@ -133,6 +134,14 @@ JNIEXPORT jboolean JNICALL Java_com_dishii_zelda3_GameState_takeStateThumbnail(J
 JNIEXPORT void JNICALL Java_com_dishii_zelda3_GameState_setAspect(JNIEnv *env, jclass clazz, jint ratio9) { SS_SetAspect(ratio9); }
 JNIEXPORT void JNICALL Java_com_dishii_zelda3_GameState_setTouchButtons(JNIEnv *env, jclass clazz, jint mask) { SS_SetTouchButtons((uint32)mask); }
 JNIEXPORT void JNICALL Java_com_dishii_zelda3_GameState_setTouchPaused(JNIEnv *env, jclass clazz, jboolean paused) { SS_SetTouchPaused(paused); }
+
+JNIEXPORT void JNICALL Java_com_dishii_zelda3_GameState_getStats(JNIEnv *env, jclass clazz, jintArray out) {
+  if ((*env)->GetArrayLength(env, out) < 7) return;
+  int tmp[7];
+  ZeldaGetStats(tmp);
+  (*env)->SetIntArrayRegion(env, out, 0, 7, (const jint *)tmp);
+}
+JNIEXPORT void JNICALL Java_com_dishii_zelda3_GameState_resetStats(JNIEnv *env, jclass clazz) { ZeldaResetStats(); }
 
 JNIEXPORT void JNICALL Java_com_dishii_zelda3_GameState_getGamepadControls(JNIEnv *env, jclass clazz, jintArray out) {
   if ((*env)->GetArrayLength(env, out) < 12) return;

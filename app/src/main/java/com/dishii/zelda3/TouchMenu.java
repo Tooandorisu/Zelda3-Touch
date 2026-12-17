@@ -25,6 +25,8 @@ final class TouchMenu {
 
     private static final int GOLD = 0xFFE5C04F, ROW = 0xFF24262E, PANEL = 0xF2141519;
     private static final int SLOTS = 5;
+    private static final int[] SOUND_BUFFERS = {512, 1024, 2048};
+    private static final String[] SOUND_LABELS = {"Short", "Medium", "Long"};
     private static final int[] SIZES = {70, 85, 100, 115, 130};
     private static final int[] OPACITIES = {15, 30, 45, 60, 80};
     private static final int[] ASPECTS = {0, 16, 18};
@@ -65,14 +67,18 @@ final class TouchMenu {
 
     private final Activity activity;
     private final TouchControlsView controls;
+    private final PerfView perf;
+    private final SaveBackup backup;
     private final float density;
     private final FrameLayout root;
     private final LinearLayout list;
     private final ScrollView scroll;
 
-    TouchMenu(Activity activity, TouchControlsView controls) {
+    TouchMenu(Activity activity, TouchControlsView controls, PerfView perf, SaveBackup backup) {
         this.activity = activity;
         this.controls = controls;
+        this.perf = perf;
+        this.backup = backup;
         density = activity.getResources().getDisplayMetrics().density;
 
         root = new FrameLayout(activity);
@@ -148,6 +154,20 @@ final class TouchMenu {
             IniFile.set(activity, "[Graphics]", "CrtFilter", on ? "1" : "0");
         });
 
+        heading("Sound and performance");
+        soundRow();
+        toggle("Show performance", perf.isOn(), perf::setOn);
+
+        heading("Backup and help");
+        row = new LinearLayout(activity);
+        list.addView(row);
+        half(row, "Back up saves", v -> backup.startExport());
+        half(row, "Restore saves", v -> backup.startImport());
+        row = new LinearLayout(activity);
+        row.setPadding(0, dp(6), 0, 0);
+        list.addView(row);
+        half(row, "Problem report", v -> ProblemReport.show(activity));
+
         heading("Gameplay");
         int feats = GameState.getFeatures();
         for (Feature f : FEATURES) {
@@ -209,6 +229,23 @@ final class TouchMenu {
             IniFile.set(activity, "[General]", "ExtendedAspectRatio", ASPECT_INI[at[0]]);
         });
         b.setClickable(false);
+    }
+
+    /** More buffered sound survives longer hiccups but lags further behind. */
+    private void soundRow() {
+        String now = IniFile.get(activity, "[Sound]", "AudioSamples");
+        int[] at = {0};
+        for (int i = 0; i < SOUND_BUFFERS.length; i++)
+            if (String.valueOf(SOUND_BUFFERS[i]).equals(now)) at[0] = i;
+        LinearLayout row = row("Sound buffer (longer if it crackles)");
+        TextView b = small(row, SOUND_LABELS[at[0]]);
+        b.setClickable(false);
+        row.setOnClickListener(v -> {
+            at[0] = (at[0] + 1) % SOUND_BUFFERS.length;
+            b.setText(SOUND_LABELS[at[0]]);
+            IniFile.set(activity, "[Sound]", "AudioSamples", String.valueOf(SOUND_BUFFERS[at[0]]));
+            toast("Used the next time the game starts");
+        });
     }
 
     // ---- building blocks ----

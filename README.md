@@ -10,6 +10,10 @@ Added here:
 - A pause menu for phones: five save slots, picture shape, CRT filter and the engine's optional gameplay features
 - The game continues where you left off, also after Android has closed the app
 - 18:9 picture by default
+- Back up and restore saves as a zip, from the menu
+- A performance display and a problem report that can be read on the phone
+
+See [ROADMAP.md](ROADMAP.md) for what comes next.
 
 Controllers still work. The touch buttons hide when you use one and come back when you touch the screen.
 

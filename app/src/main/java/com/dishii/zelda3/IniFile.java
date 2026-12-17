@@ -59,11 +59,14 @@ final class IniFile {
             if (at >= 0) sb.insert(at + section.length() + 1, entry);
             else sb.append(section).append('\n').append(entry);
         }
-        try (FileOutputStream out = new FileOutputStream(file(ctx))) {
+        File tmp = new File(file(ctx).getPath() + ".tmp");
+        try (FileOutputStream out = new FileOutputStream(tmp)) {
             out.write(sb.toString().getBytes("UTF-8"));
         } catch (IOException e) {
             Log.w("Zelda3Touch", "couldn't write zelda3.ini", e);
+            return;
         }
+        if (!tmp.renameTo(file(ctx))) Log.w("Zelda3Touch", "couldn't replace zelda3.ini");
     }
 
     private static boolean isKey(String line, String key) {

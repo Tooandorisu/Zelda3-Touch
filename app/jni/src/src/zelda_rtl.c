@@ -503,12 +503,27 @@ void ReadFromFile(SDL_RWops *stream, void *data, size_t n) {
   }
 }
 
-void StateRecorder_Load(StateRecorder *sr, SDL_RWops *f, bool replay_mode) {
-  // todo: fix robustness on invalid data.
-  uint32 hdr[8] = { 0 };
-  ReadFromFile(f, hdr, sizeof(hdr));
+// Checks that the parts the header promises add up to the size of the file, so
+// that a cut off or foreign file is turned down before any of it is used.
+static bool StateFileIsValid(const uint32 hdr[8], int64_t file_size, size_t state_size) {
+  if (hdr[0] != 1 || hdr[6] != state_size || hdr[2] > (64u << 20))
+    return false;
+  int64_t expected = 8 * sizeof(uint32) + (int64_t)hdr[2] + hdr[6];
+  if (hdr[5] & 1)
+    expected += hdr[6];
+  return file_size == expected;
+}
 
-  assert(hdr[0] == 1);
+bool StateRecorder_Load(StateRecorder *sr, SDL_RWops *f, bool replay_mode) {
+  uint32 hdr[8] = { 0 };
+  if (SDL_RWread(f, hdr, 1, sizeof(hdr)) != sizeof(hdr))
+    return false;
+  ByteArray now = { 0 };
+  SaveSnesState(&saveFunc, &now);
+  size_t state_size = now.size;
+  ByteArray_Destroy(&now);
+  if (!StateFileIsValid(hdr, SDL_RWsize(f), state_size))
+    return false;
 
   sr->total_frames = hdr[1];
   ByteArray_Resize(&sr->log, hdr[2]);
@@ -550,6 +565,7 @@ void StateRecorder_Load(StateRecorder *sr, SDL_RWops *f, bool replay_mode) {
     ByteArray_Destroy(&arr);
     assert(state.p == state.pend);
   }
+  return true;
 }
 
 /*void StateRecorder_Save(StateRecorder *sr, FILE *f) {
@@ -865,7 +881,7 @@ void SaveLoadSlot(int cmd, int which) {
   }
 }*/
 
-static void RenameInExternal(const char *from, const char *to) {
+void RenameInExternal(const char *from, const char *to) {
 #ifdef __ANDROID__
   const char *dir = SDL_AndroidGetExternalStoragePath();
 #else
@@ -903,9 +919,10 @@ void SaveLoadSlot(int cmd, int which) {
     printf("*** %s slot %d\n",
            cmd == kSaveLoad_Save ? "Saving" : cmd == kSaveLoad_Load ? "Loading" : "Replaying", which);
 
-    if (cmd != kSaveLoad_Save)
-      StateRecorder_Load(&state_recorder, rwops, cmd == kSaveLoad_Replay);
-    else
+    if (cmd != kSaveLoad_Save) {
+      if (!StateRecorder_Load(&state_recorder, rwops, cmd == kSaveLoad_Replay))
+        fprintf(stderr, "Ignoring damaged save state %s\n", name);
+    } else
       StateRecorder_Save(&state_recorder, rwops);
 
     if (SDL_RWclose(rwops) == 0 && cmd == kSaveLoad_Save)
@@ -1016,43 +1033,37 @@ SDL_RWops* SDL_RWFromFileInExternal(const char *filename, const char *mode) {
 }
 #endif  // __ANDROID__
 
+static bool ReadSramFile(const char *name) {
+  uint8 buf[8192];
+  SDL_RWops *stream = SDL_RWFromFileInExternal(name, "rb");
+  if (!stream)
+    return false;
+  bool ok = SDL_RWread(stream, buf, 1, sizeof(buf)) == sizeof(buf);
+  SDL_RWclose(stream);
+  if (ok)
+    memcpy(g_zenv.sram, buf, sizeof(buf));
+  return ok;
+}
+
 void ZeldaReadSram() {
-  SDL_RWops *stream = SDL_RWFromFileInExternal("saves/sram.dat", "rb");
-  if (stream) {
-    size_t bytesRead = SDL_RWread(stream, g_zenv.sram, 1, 8192);
-    if (bytesRead != 8192) {
-      fprintf(stderr, "Error reading saves/sram.dat\n");
-    }
-    SDL_RWclose(stream);
+  // The backup is what's left when the app died between the two renames in
+  // ZeldaWriteSram, or when the main file is damaged.
+  if (ReadSramFile("saves/sram.dat") || ReadSramFile("saves/sram.bak"))
     EmuSynchronizeWholeState();
-  }
 }
 
 void ZeldaWriteSram() {
-  // Back up the existing save before overwriting it.
-#ifdef __ANDROID__
-  const char* externalPath = SDL_AndroidGetExternalStoragePath();
-  if (externalPath) {
-    char oldFilePath[256];
-    char newFilePath[256];
-    snprintf(oldFilePath, sizeof(oldFilePath), "%s/saves/sram.dat", externalPath);
-    snprintf(newFilePath, sizeof(newFilePath), "%s/saves/sram.bak", externalPath);
-    rename(oldFilePath, newFilePath);
-  } else {
-    fprintf(stderr, "External storage path not available.\n");
-  }
-#else
-  rename("saves/sram.dat", "saves/sram.bak");
-#endif
-
-  SDL_RWops *stream = SDL_RWFromFileInExternal("saves/sram.dat", "wb");
+  // Finish the new file before touching the old ones, and keep the previous
+  // save as a backup.
+  SDL_RWops *stream = SDL_RWFromFileInExternal("saves/sram.tmp", "wb");
   if (stream) {
-    // Fill 'sram' with the data you want to write
-    size_t bytesWritten = SDL_RWwrite(stream, g_zenv.sram, 1, 8192);
-    if (bytesWritten != 8192) {
+    size_t written = SDL_RWwrite(stream, g_zenv.sram, 1, 8192);
+    if (SDL_RWclose(stream) == 0 && written == 8192) {
+      RenameInExternal("saves/sram.dat", "saves/sram.bak");
+      RenameInExternal("saves/sram.tmp", "saves/sram.dat");
+    } else {
       fprintf(stderr, "Error writing saves/sram.dat\n");
     }
-    SDL_RWclose(stream);
   } else {
     fprintf(stderr, "Unable to write saves/sram.dat\n");
   }
