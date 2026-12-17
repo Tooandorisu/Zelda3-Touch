@@ -1,3 +1,35 @@
+# Zelda3 Touch
+
+A phone version of [zelda3](https://github.com/snesrev/zelda3), the open source reimplementation of A Link to the Past.
+
+Built on [samyost1's dual-screen port](https://github.com/samyost1/zelda3-android), which is based on [Waterdish's Android port](https://github.com/Waterdish/zelda3-android).
+
+Added here:
+
+- Touch controls: a stick that follows the thumb, all SNES buttons, adjustable size, opacity and position
+- A pause menu for phones: five save slots, picture shape, CRT filter and the engine's optional gameplay features
+- The game continues where you left off, also after Android has closed the app
+- 18:9 picture by default
+
+Controllers still work. The touch buttons hide when you use one and come back when you touch the screen.
+
+## Install
+
+1. Download the newest APK from the Releases page and install it.
+2. Open it, tap "Select ROM" and pick your own US ROM of A Link to the Past. No game data is included.
+
+The menu opens with the ☰ button next to START, or with Android's back gesture.
+
+## Build
+
+Every push to `main` builds an APK and adds it to Releases. To build locally: `./gradlew assembleRelease`.
+
+`app/test-signing.p12` is a public test key, so that new builds install over old ones. Use your own key (`keystore.properties`) for anything you distribute widely.
+
+---
+
+The original README of the dual-screen port follows. Its files now live in `Android/data/com.tooandorisu.zelda3touch/files`.
+
 # zelda3-android
 A port of Zelda3 to Android with a second screen mod for dual screen devices like the AYN Thor.
 

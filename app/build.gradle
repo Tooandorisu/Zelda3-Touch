@@ -11,16 +11,16 @@ android {
     compileSdkVersion 31
     defaultConfig {
         if (buildAsApplication) {
-            applicationId "com.dishii.zelda3"
+            applicationId "com.tooandorisu.zelda3touch"
         }
         minSdkVersion 16
         targetSdkVersion 31
-        versionCode 5
-        versionName "2.0"
+        versionCode 1
+        versionName "0.1.0"
         externalNativeBuild {
             ndkBuild {
                 arguments "APP_PLATFORM=android-16"
-                abiFilters 'armeabi-v7a', 'arm64-v8a', 'x86', 'x86_64'
+                abiFilters 'armeabi-v7a', 'arm64-v8a'
             }
             // cmake {
             //     arguments "-DANDROID_APP_PLATFORM=android-16", "-DANDROID_STL=c++_static"
@@ -30,8 +30,8 @@ android {
         }
     }
     // release signing: put a keystore.properties next to the root build.gradle
-    // (storeFile/storePassword/keyAlias/keyPassword); without it the release
-    // build is simply unsigned, so the repo still builds for everyone
+    // (storeFile/storePassword/keyAlias/keyPassword); without it the
+    // public test key below is used
     def keystorePropsFile = rootProject.file('keystore.properties')
     def keystoreProps = new Properties()
     if (keystorePropsFile.exists()) {
@@ -44,6 +44,14 @@ android {
                 storePassword keystoreProps['storePassword']
                 keyAlias keystoreProps['keyAlias']
                 keyPassword keystoreProps['keyPassword']
+            } else {
+                // Shared test key, so every build installs over the previous one
+                // and keeps its saves. It is public: anyone can sign with it.
+                storeFile file('test-signing.p12')
+                storeType 'PKCS12'
+                storePassword 'android'
+                keyAlias 'zelda3touch'
+                keyPassword 'android'
             }
         }
     }
@@ -51,9 +59,7 @@ android {
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
-            if (keystorePropsFile.exists()) {
-                signingConfig signingConfigs.release
-            }
+            signingConfig signingConfigs.release
         }
     }
     applicationVariants.all { variant ->

@@ -865,6 +865,23 @@ void SaveLoadSlot(int cmd, int which) {
   }
 }*/
 
+static void RenameInExternal(const char *from, const char *to) {
+#ifdef __ANDROID__
+  const char *dir = SDL_AndroidGetExternalStoragePath();
+#else
+  const char *dir = ".";
+#endif
+  char from_path[256], to_path[256];
+  if (!dir)
+    return;
+  snprintf(from_path, sizeof(from_path), "%s/%s", dir, from);
+  snprintf(to_path, sizeof(to_path), "%s/%s", dir, to);
+#ifdef _WIN32
+  remove(to_path);  // rename doesn't replace files there
+#endif
+  rename(from_path, to_path);
+}
+
 void SaveLoadSlot(int cmd, int which) {
   char name[128];
   SDL_RWops* rwops;
@@ -877,7 +894,11 @@ void SaveLoadSlot(int cmd, int which) {
     snprintf(name, sizeof(name), "saves/save%d.sav", which);
   }
 
-  rwops = SDL_RWFromFileInExternal(name, cmd != kSaveLoad_Save ? "rb" : "wb");
+  // Save next to the old file and swap them when done. The system may kill the
+  // app mid-write, and a half written autosave would break the next launch.
+  char tmp_name[sizeof(name) + 4];
+  snprintf(tmp_name, sizeof(tmp_name), "%s.tmp", name);
+  rwops = SDL_RWFromFileInExternal(cmd != kSaveLoad_Save ? name : tmp_name, cmd != kSaveLoad_Save ? "rb" : "wb");
   if (rwops) {
     printf("*** %s slot %d\n",
            cmd == kSaveLoad_Save ? "Saving" : cmd == kSaveLoad_Load ? "Loading" : "Replaying", which);
@@ -887,7 +908,8 @@ void SaveLoadSlot(int cmd, int which) {
     else
       StateRecorder_Save(&state_recorder, rwops);
 
-    SDL_RWclose(rwops);
+    if (SDL_RWclose(rwops) == 0 && cmd == kSaveLoad_Save)
+      RenameInExternal(tmp_name, name);
   }
 }
 

@@ -453,6 +453,8 @@ void SS_AssignSlotX(int slot) {
     g_pending_assign_x_slot = slot;
 }
 
+void SS_SetFeature(unsigned mask, bool on);
+
 void SS_SetWidescreen(bool on) { g_pending_widescreen = on ? 1 : 0; }
 
 bool SS_IsWidescreen(void) {
@@ -460,6 +462,36 @@ bool SS_IsWidescreen(void) {
   if (pending >= 0) return pending != 0;
   return g_zenv.ppu && g_zenv.ppu->extraLeftRight != 0;
 }
+
+// 0 = original, 16 = 16:9, 18 = 18:9. See ZeldaSetAspect.
+static volatile int g_pending_aspect = -1;
+
+void SS_SetAspect(int ratio9) {
+  if (ratio9)  // same feature bits the ini parser sets for a wide picture
+    SS_SetFeature(kFeatures0_ExtendScreen64 | kFeatures0_WidescreenVisualFixes, true);
+  g_pending_aspect = ratio9;
+}
+
+// ---- touch controls ----
+// Written by the UI thread, read once per frame by the game thread.
+// Bits are the joypad bits ZeldaRunFrame takes.
+static uint32 g_touch_held, g_touch_latched;
+static volatile bool g_touch_paused;
+
+void SS_SetTouchButtons(uint32 mask) {
+  uint32 prev = __atomic_exchange_n(&g_touch_held, mask, __ATOMIC_SEQ_CST);
+  // Remember presses shorter than a frame. Directions are left out, a quick
+  // flick from left to right would otherwise report both at once.
+  __atomic_fetch_or(&g_touch_latched, mask & ~prev & ~0xf0u, __ATOMIC_SEQ_CST);
+}
+
+uint32 SS_TakeTouchButtons(void) {
+  uint32 latched = __atomic_exchange_n(&g_touch_latched, 0, __ATOMIC_SEQ_CST);
+  return latched | __atomic_load_n(&g_touch_held, __ATOMIC_SEQ_CST);
+}
+
+void SS_SetTouchPaused(bool paused) { g_touch_paused = paused; }
+bool SS_IsTouchPaused(void) { return g_touch_paused; }
 
 void SS_SetCrtFilter(bool on) { g_pending_crt_filter = on ? 1 : 0; }
 
@@ -590,6 +622,12 @@ void SecondScreen_RunFrameHook(void) {
     g_pending_widescreen = -1;
     extern void ZeldaSetWidescreen(bool enable);
     ZeldaSetWidescreen(ws != 0);
+  }
+  int aspect = g_pending_aspect;
+  if (aspect >= 0) {
+    g_pending_aspect = -1;
+    extern void ZeldaSetAspect(int ratio9);
+    ZeldaSetAspect(aspect);
   }
   int crt = g_pending_crt_filter;
   if (crt >= 0) {

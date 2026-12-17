@@ -62,6 +62,14 @@ public class GameState {
     /** Size of the frame grab takeStateThumbnail returns (matches second_screen.c). */
     public static final int THUMB_W = 128, THUMB_H = 112;
 
+    /** Picture width in ninths of its height: 16, 18, or 0 for the original shape. */
+    public static native void setAspect(int ratio9);
+    /** Joypad bits held on the touch controls (see TouchMath). */
+    public static native void setTouchButtons(int mask);
+    /** Freeze the game and its sound while the phone menu is open. Settings and
+     *  save states requested meanwhile are applied on the first frame after. */
+    public static native void setTouchPaused(boolean paused);
+
     /** Fills out (12 ints) with the button bound to each joypad command, -1 = unbound.
      *  Command order: Up, Down, Left, Right, Select, Start, A, B, X, Y, L, R. */
     public static native void getGamepadControls(int[] out);

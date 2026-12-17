@@ -1,0 +1,42 @@
+name: Build APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the Android packages this project needs
+        run: |
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "platforms;android-31" "build-tools;30.0.3" "ndk;21.4.7075529" > /dev/null
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 11
+          cache: gradle
+
+      - name: Build
+        run: ./gradlew assembleRelease --no-daemon --stacktrace
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -n 's/.*versionName "\(.*\)".*/\1/p' app/build.gradle)
+          apk="Zelda3-Touch-$version-build${{ github.run_number }}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$apk"
+          gh release create "v$version-build${{ github.run_number }}" "$apk" \
+            --target "$GITHUB_SHA" --prerelease \
+            --title "Zelda3 Touch $version (build ${{ github.run_number }})" \
+            --notes "Test build. Needs your own US ROM of A Link to the Past on first launch."

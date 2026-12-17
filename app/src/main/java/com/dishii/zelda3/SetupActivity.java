@@ -82,9 +82,8 @@ public class SetupActivity extends Activity {
         e.printStackTrace(new java.io.PrintWriter(trace));
 
         TextView text = new TextView(this);
-        text.setText("The app failed to start. Please report this at "
-                + "github.com/samyost1/zelda3-android — a copy of the error was "
-                + "saved to Android/data/com.dishii.zelda3/files/crash.txt\n\n" + trace);
+        text.setText("The app failed to start. A copy of the error was saved to "
+                + "Android/data/" + getPackageName() + "/files/crash.txt\n\n" + trace);
         text.setTextColor(Color.WHITE);
         text.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         text.setTypeface(android.graphics.Typeface.MONOSPACE);

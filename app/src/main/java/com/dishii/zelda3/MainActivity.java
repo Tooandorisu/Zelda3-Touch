@@ -11,6 +11,11 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 import android.view.Display;
+import android.view.InputDevice;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
+import android.view.ViewGroup;
+import android.widget.RelativeLayout;
 import android.widget.Toast;
 import java.io.File;
 import java.io.IOException;
@@ -93,6 +98,8 @@ public class MainActivity extends SDLActivity {
             Toast.makeText(this, "Second screen disabled: " + e, Toast.LENGTH_LONG).show();
         }
 
+        setupTouchControls();
+
         // Check if external storage is available
         if (isExternalStorageWritable()) {
             // Get the root directory of the external storage
@@ -136,6 +143,66 @@ public class MainActivity extends SDLActivity {
 
             }
         }
+    }
+
+    // ---- phone controls ----
+
+    private TouchControlsView touchControls;
+    private TouchMenu touchMenu;
+
+    private void setupTouchControls() {
+        if (mBrokenLibraries || mLayout == null) {
+            return;
+        }
+        touchControls = new TouchControlsView(this);
+        touchMenu = new TouchMenu(this, touchControls);
+        touchControls.setMenuListener(touchMenu::open);
+        mLayout.addView(touchControls, new RelativeLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        mLayout.addView(touchMenu.view(), new RelativeLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        if (secondScreen != null) {
+            // dual-screen handhelds have real buttons
+            touchControls.setControlsVisible(false);
+        }
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        if (touchControls != null) {
+            boolean pad = KeyEvent.isGamepadButton(event.getKeyCode())
+                    || (event.getSource() & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD;
+            if (event.getKeyCode() == KeyEvent.KEYCODE_BACK && !pad) {
+                if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) {
+                    if (touchControls.isEditing()) touchControls.setEditing(false);
+                    else if (touchMenu.isOpen()) touchMenu.close();
+                    else touchMenu.open();
+                }
+                return true;
+            }
+            if (pad && event.getAction() == KeyEvent.ACTION_DOWN) {
+                touchControls.setControlsVisible(false);
+            }
+        }
+        return super.dispatchKeyEvent(event);
+    }
+
+    @Override
+    public boolean dispatchGenericMotionEvent(MotionEvent event) {
+        if (touchControls != null
+                && (event.getSource() & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
+                && Math.abs(event.getX()) + Math.abs(event.getY()) > 0.5f) {
+            touchControls.setControlsVisible(false);
+        }
+        return super.dispatchGenericMotionEvent(event);
+    }
+
+    @Override
+    protected void onPause() {
+        if (touchControls != null) {
+            touchControls.releaseAll();
+        }
+        super.onPause();
     }
 
     @Override

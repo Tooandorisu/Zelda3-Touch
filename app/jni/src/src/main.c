@@ -387,12 +387,14 @@ int ZeldaGetSnesHeight(void) {
   return g_snes_height;
 }
 
-// Toggle the extended aspect ratio while running (game thread).
-void ZeldaSetWidescreen(bool enable) {
-  int extra = enable ? (g_snes_height * 16 / 9 - 256) / 2 : 0;
+// Change the aspect ratio while running (game thread). ratio9 is the width of
+// the picture in ninths of its height: 16 = 16:9, 18 = 18:9, 0 = original.
+void ZeldaSetAspect(int ratio9) {
+  int extra = ratio9 ? (g_snes_height * ratio9 / 9 - 256) / 2 : 0;
+  extra = UintMin(extra, kPpuExtraLeftRight);
   g_config.extended_aspect_ratio = extra;
-  g_zenv.ppu->extraLeftRight = UintMin(extra, kPpuExtraLeftRight);
-  if (!enable)
+  g_zenv.ppu->extraLeftRight = extra;
+  if (extra == 0)
     PpuSetExtraSideSpace(g_zenv.ppu, 0, 0, 0);
   g_snes_width = extra * 2 + 256;
   if (g_renderer && !g_config.ignore_aspect_ratio)
@@ -403,6 +405,10 @@ void ZeldaSetWidescreen(bool enable) {
     g_texture = SDL_CreateTexture(g_renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING,
                                   g_snes_width * tex_mult, g_snes_height * tex_mult);
   }
+}
+
+void ZeldaSetWidescreen(bool enable) {
+  ZeldaSetAspect(enable ? 16 : 0);
 }
 
 static const struct RendererFuncs kSdlRendererFuncs  = {
@@ -577,19 +583,27 @@ int main(int argc, char** argv) {
       case SDL_KEYUP:
         HandleInput(event.key.keysym.sym, event.key.keysym.mod, false);
         break;
+      case SDL_APP_WILLENTERBACKGROUND:
+        // Android kills backgrounded apps without ever reaching the autosave
+        // after the main loop, so take it while we still can.
+        if (g_config.autosave)
+          HandleCommand(kKeys_Save + 0, true);
+        break;
       case SDL_QUIT:
         running = false;
         break;
       }
     }
 
-    if (g_paused != audiopaused) {
-      audiopaused = g_paused;
+    extern bool SS_IsTouchPaused(void);
+    bool paused = g_paused || SS_IsTouchPaused();
+    if (paused != audiopaused) {
+      audiopaused = paused;
       if (device)
         SDL_PauseAudioDevice(device, audiopaused);
     }
 
-    if (g_paused) {
+    if (paused) {
       SDL_Delay(16);
       continue;
     }
@@ -599,6 +613,13 @@ int main(int argc, char** argv) {
     if (g_input1_state & 0xf0)
       g_gamepad_buttons = 0;
     inputs |= g_gamepad_buttons;
+    // On-screen buttons. Their direction wins over any other, so that left and
+    // right can never be held at the same time.
+    extern uint32 SS_TakeTouchButtons(void);
+    int touch = SS_TakeTouchButtons();
+    if (touch & 0xf0)
+      inputs &= ~0xf0;
+    inputs |= touch;
 
     extern void SecondScreen_RunFrameHook(void);
     SecondScreen_RunFrameHook();
